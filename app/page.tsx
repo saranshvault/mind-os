@@ -24,6 +24,53 @@ type SessionSummary = {
   next_step: string;
 };
 
+type MemoryEntry = {
+  pattern: string;
+  theme: string;
+  createdAt: string;
+};
+
+const font = "Inter, system-ui, -apple-system, sans-serif";
+
+const RETURN_PHRASES = [
+  "Notice when this feeling shows up again.",
+  "Pay attention to when this pattern returns.",
+  "You might recognize this feeling again later.",
+  "Come back if this feeling resurfaces.",
+  "This may make more sense the next time it appears.",
+];
+
+const MEMORY_HINTS = [
+  "This feels similar to something that came up before.",
+  "You seem to return to this feeling when things slow down.",
+  "This pattern feels familiar for you.",
+];
+
+const MEMORY_KEY = "mindos_memory";
+const MEMORY_LIMIT = 5;
+
+function loadMemory(): MemoryEntry[] {
+  try {
+    const raw = localStorage.getItem(MEMORY_KEY);
+    return raw ? (JSON.parse(raw) as MemoryEntry[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveMemory(pattern: string, insight: string): void {
+  if (!pattern && !insight) return;
+  const theme = (insight || pattern).trim().slice(0, 60);
+  const entry: MemoryEntry = { pattern, theme, createdAt: new Date().toISOString() };
+  const existing = loadMemory();
+  const updated = [...existing, entry].slice(-MEMORY_LIMIT);
+  try {
+    localStorage.setItem(MEMORY_KEY, JSON.stringify(updated));
+  } catch {
+    // storage unavailable
+  }
+}
+
 export default function Page() {
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
@@ -35,6 +82,8 @@ export default function Page() {
   const [conversation, setConversation] = useState<ConversationMessage[]>([]);
   const [showAnswerBox, setShowAnswerBox] = useState(false);
   const [answer, setAnswer] = useState("");
+  const [footerText, setFooterText] = useState<string | null>(null);
+  const [memoryHint, setMemoryHint] = useState<string | null>(null);
 
   function toAssistantMessage(data: AnalyzeResponse): string {
     return [
@@ -49,7 +98,6 @@ export default function Page() {
 
   async function summarizeSession(conv: ConversationMessage[]) {
     if (conv.length < 2) return;
-    console.log("SUMMARY TRIGGERED");
     setLoadingSummary(true);
     setSummaryError("");
 
@@ -86,16 +134,12 @@ export default function Page() {
       const history = conversation.slice(-6);
       const res = await fetch("/api/analyze", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ message: trimmed, history }),
       });
 
       const data = (await res.json()) as AnalyzeResponse & { error?: string };
-      if (!res.ok) {
-        throw new Error(data.error ?? "Failed to analyze input.");
-      }
+      if (!res.ok) throw new Error(data.error ?? "Failed to analyze input.");
 
       setResult({
         reflection: data.reflection,
@@ -105,6 +149,17 @@ export default function Page() {
         action: data.action,
         question: data.question,
       });
+
+      const priorMemory = loadMemory();
+      if (data.pattern || data.insight) {
+        saveMemory(data.pattern ?? "", data.insight ?? "");
+      }
+      setFooterText(RETURN_PHRASES[Math.floor(Math.random() * RETURN_PHRASES.length)]);
+      setMemoryHint(
+        priorMemory.length > 0
+          ? MEMORY_HINTS[Math.floor(Math.random() * MEMORY_HINTS.length)]
+          : null
+      );
 
       const nextConversation: ConversationMessage[] = [
         ...conversation,
@@ -142,9 +197,7 @@ export default function Page() {
 
     await fetch("/api/feedback", {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         input,
         output: {
@@ -160,110 +213,167 @@ export default function Page() {
     });
   }
 
+  function buildMainText(data: AnalyzeResponse): string {
+    return [data.reflection, data.validation, data.insight]
+      .filter(Boolean)
+      .join("\n\n");
+  }
+
+  const mainText = result ? buildMainText(result) : "";
+
   return (
-    <main
-      style={{
-        minHeight: "100vh",
-        display: "flex",
-        justifyContent: "center",
-        alignItems: "center",
-        background: "#0b0b0d",
-        color: "#f2f2f2",
-        padding: "24px",
-        fontFamily: "Inter, system-ui, sans-serif",
-      }}
-    >
-      <section
-        style={{
-          width: "100%",
-          maxWidth: "680px",
-          background: "#121216",
-          border: "1px solid #262631",
-          borderRadius: "14px",
-          padding: "20px",
-        }}
-      >
-        <h1 style={{ marginTop: 0, marginBottom: "10px" }}>Mind OS</h1>
-        <textarea
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          placeholder="Type what is on your mind..."
-          style={{
-            width: "100%",
-            minHeight: "140px",
-            borderRadius: "10px",
-            border: "1px solid #313141",
-            background: "#0f0f14",
-            color: "#f2f2f2",
-            padding: "12px",
-            resize: "vertical",
-            marginBottom: "12px",
-          }}
-        />
-        <button
-          type="button"
-          onClick={handleAnalyze}
-          disabled={loading || !input.trim()}
-          style={{
-            border: 0,
-            borderRadius: "10px",
-            padding: "10px 16px",
-            background: "#d7e6ff",
-            color: "#101526",
-            fontWeight: 600,
-            cursor: loading || !input.trim() ? "not-allowed" : "pointer",
-            opacity: loading || !input.trim() ? 0.6 : 1,
-          }}
-        >
-          {loading ? "Analyzing..." : "Analyze"}
-        </button>
-        <button
-          type="button"
-          onClick={handleSummarizeClick}
-          disabled={loadingSummary || conversation.length < 2}
-          style={{
-            marginLeft: "10px",
-            border: "1px solid #2b3140",
-            borderRadius: "10px",
-            padding: "10px 16px",
-            background: "#141823",
-            color: "#dbe6ff",
-            fontWeight: 600,
-            cursor: loadingSummary || conversation.length < 2 ? "not-allowed" : "pointer",
-            opacity: loadingSummary || conversation.length < 2 ? 0.6 : 1,
-          }}
-        >
-          {loadingSummary ? "Summarizing..." : "Summarize Session"}
-        </button>
+    <main style={{ minHeight: "100vh", background: "#F5F5F3", padding: "48px 24px 80px", fontFamily: font }}>
+      <div style={{ maxWidth: "768px", margin: "0 auto", display: "flex", flexDirection: "column", gap: "20px" }}>
 
-        {error ? <p style={{ color: "#ff9c9c", marginTop: "12px" }}>{error}</p> : null}
-        {summaryError ? <p style={{ color: "#ff9c9c", marginTop: "8px" }}>{summaryError}</p> : null}
+        {/* Header */}
+        <p style={{ margin: 0, fontSize: "13px", fontWeight: 500, color: "#9A9A9A", letterSpacing: "0.08em" }}>
+          mind os
+        </p>
 
-        {result ? (
-          <div style={{ marginTop: "18px", display: "grid", gap: "10px" }}>
-            <OutputCard title="Reflection" value={result.reflection} />
-            <OutputCard title="Validation" value={result.validation} />
-            <OutputCard title="Insight" value={result.insight} />
-            <OutputCard title="Pattern" value={result.pattern} />
-            <OutputCard title="Action" value={result.action} />
-            <OutputCard title="Question" value={result.question} />
+        {/* Input card */}
+        <div style={{ background: "#FFFFFF", borderRadius: "16px", padding: "16px", boxShadow: "0 1px 4px rgba(0,0,0,0.06)" }}>
+          <textarea
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            placeholder="What's on your mind..."
+            style={{
+              width: "100%",
+              minHeight: "120px",
+              border: "none",
+              background: "transparent",
+              color: "#1C1C1C",
+              padding: "4px 4px 8px",
+              resize: "vertical",
+              fontSize: "15px",
+              lineHeight: "1.75",
+              fontFamily: font,
+              outline: "none",
+              boxSizing: "border-box",
+            }}
+          />
+
+          <div style={{ display: "flex", gap: "10px", paddingTop: "8px", borderTop: "1px solid #F0EDE8" }}>
             <button
               type="button"
-              onClick={() => setShowAnswerBox((v) => !v)}
+              onClick={handleAnalyze}
+              disabled={loading || !input.trim()}
               style={{
-                border: "1px solid #2b3140",
+                border: 0,
                 borderRadius: "10px",
-                padding: "8px 12px",
-                background: "#151a24",
-                color: "#dbe6ff",
-                cursor: "pointer",
-                justifySelf: "start",
+                padding: "8px 18px",
+                background: "#5A67D8",
+                color: "#FFFFFF",
+                fontWeight: 600,
+                fontSize: "14px",
+                cursor: loading || !input.trim() ? "not-allowed" : "pointer",
+                opacity: loading || !input.trim() ? 0.45 : 1,
+                fontFamily: font,
               }}
             >
-              Answer this
+              {loading ? "Analyzing..." : "Analyze"}
             </button>
+            <button
+              type="button"
+              onClick={handleSummarizeClick}
+              disabled={loadingSummary || conversation.length < 2}
+              style={{
+                border: "none",
+                borderRadius: "10px",
+                padding: "8px 18px",
+                background: "transparent",
+                color: "#5A67D8",
+                fontSize: "14px",
+                cursor: loadingSummary || conversation.length < 2 ? "not-allowed" : "pointer",
+                opacity: loadingSummary || conversation.length < 2 ? 0.35 : 1,
+                fontFamily: font,
+              }}
+            >
+              {loadingSummary ? "Summarizing..." : "Summarize Session"}
+            </button>
+          </div>
+        </div>
+
+        {error ? (
+          <p style={{ color: "#D14343", margin: 0, fontSize: "14px" }}>{error}</p>
+        ) : null}
+        {summaryError ? (
+          <p style={{ color: "#D14343", margin: 0, fontSize: "14px" }}>{summaryError}</p>
+        ) : null}
+
+        {/* Analysis result — pastel blocks */}
+        {result ? (
+          <>
+            {/* Memory hint — shown only when prior sessions exist */}
+            {memoryHint ? (
+              <p style={{ margin: 0, fontSize: "12px", color: "#B0ADA8", fontStyle: "italic" }}>
+                {memoryHint}
+              </p>
+            ) : null}
+
+            {/* Purple — thought (reflection + validation + insight) */}
+            {mainText ? (
+              <div style={{ background: "#EDE9FE", borderRadius: "16px", padding: "20px 24px" }}>
+                <p style={{ margin: 0, fontSize: "16px", lineHeight: "1.7", color: "#2D2D2D", whiteSpace: "pre-line" }}>
+                  {mainText}
+                </p>
+              </div>
+            ) : null}
+
+            {/* Green — pattern */}
+            {result.pattern ? (
+              <div style={{ background: "#E6F4EA", borderRadius: "16px", padding: "16px 20px" }}>
+                <p style={{ margin: 0, fontSize: "14px", lineHeight: "1.6", color: "#2F6F4F" }}>
+                  {String(result.pattern).toLowerCase()}
+                </p>
+              </div>
+            ) : null}
+
+            {/* Beige — action */}
+            {result.action ? (
+              <div style={{ background: "#FBEEDC", borderRadius: "16px", padding: "16px 20px" }}>
+                <p style={{ margin: 0, fontSize: "14px", lineHeight: "1.65", color: "#8A5A2B" }}>
+                  {result.action}
+                </p>
+              </div>
+            ) : null}
+
+            {/* White — question (primary focus) */}
+            {result.question ? (
+              <div style={{ background: "#FFFFFF", borderRadius: "16px", padding: "20px 24px", boxShadow: "0 1px 4px rgba(0,0,0,0.06)" }}>
+                <p style={{ margin: 0, fontSize: "18px", fontWeight: 500, lineHeight: "1.6", color: "#1C1C1C" }}>
+                  {result.question}
+                </p>
+              </div>
+            ) : null}
+
+            {/* Return trigger footer */}
+            {footerText ? (
+              <p style={{ margin: 0, marginTop: "8px", fontSize: "12px", color: "#B0ADA8" }}>
+                {footerText}
+              </p>
+            ) : null}
+
+            {/* Answer this */}
+            <div>
+              <button
+                type="button"
+                onClick={() => setShowAnswerBox((v) => !v)}
+                style={{
+                  border: "none",
+                  background: "transparent",
+                  color: "#5A67D8",
+                  fontSize: "13px",
+                  cursor: "pointer",
+                  fontFamily: font,
+                  padding: 0,
+                }}
+              >
+                {showAnswerBox ? "Close" : "Answer this →"}
+              </button>
+            </div>
+
             {showAnswerBox ? (
-              <div style={{ display: "grid", gap: "8px" }}>
+              <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
                 <textarea
                   value={answer}
                   onChange={(e) => setAnswer(e.target.value)}
@@ -271,12 +381,18 @@ export default function Page() {
                   style={{
                     width: "100%",
                     minHeight: "90px",
-                    borderRadius: "10px",
-                    border: "1px solid #313141",
-                    background: "#0f0f14",
-                    color: "#f2f2f2",
-                    padding: "10px",
+                    border: "none",
+                    borderRadius: "12px",
+                    background: "#FFFFFF",
+                    color: "#1C1C1C",
+                    padding: "12px 16px",
                     resize: "vertical",
+                    fontSize: "15px",
+                    lineHeight: "1.75",
+                    fontFamily: font,
+                    outline: "none",
+                    boxShadow: "0 1px 4px rgba(0,0,0,0.06)",
+                    boxSizing: "border-box",
                   }}
                 />
                 <button
@@ -284,112 +400,108 @@ export default function Page() {
                   onClick={handleAnswerSubmit}
                   disabled={loading || !answer.trim()}
                   style={{
+                    alignSelf: "flex-start",
                     border: 0,
                     borderRadius: "10px",
-                    padding: "9px 14px",
-                    background: "#d7e6ff",
-                    color: "#101526",
+                    padding: "8px 18px",
+                    background: "#5A67D8",
+                    color: "#FFFFFF",
                     fontWeight: 600,
+                    fontSize: "14px",
                     cursor: loading || !answer.trim() ? "not-allowed" : "pointer",
-                    opacity: loading || !answer.trim() ? 0.6 : 1,
-                    justifySelf: "start",
+                    opacity: loading || !answer.trim() ? 0.45 : 1,
+                    fontFamily: font,
                   }}
                 >
                   Go deeper
                 </button>
               </div>
             ) : null}
-            <div style={{ display: "flex", gap: "10px", marginTop: "6px" }}>
-              <button
-                type="button"
-                onClick={() => handleFeedback("hit")}
-                style={{
-                  border: "1px solid #2b3140",
-                  borderRadius: "10px",
-                  padding: "8px 12px",
-                  background: "#121722",
-                  color: "#d9e4ff",
-                  cursor: "pointer",
-                }}
-              >
-                👍 This hit
-              </button>
-              <button
-                type="button"
-                onClick={() => handleFeedback("miss")}
-                style={{
-                  border: "1px solid #2b3140",
-                  borderRadius: "10px",
-                  padding: "8px 12px",
-                  background: "#1a1114",
-                  color: "#ffd5d5",
-                  cursor: "pointer",
-                }}
-              >
-                👎 This missed
-              </button>
-              <button
-                type="button"
-                onClick={() => handleFeedback("generic")}
-                style={{
-                  border: "1px solid #2b3140",
-                  borderRadius: "10px",
-                  padding: "8px 12px",
-                  background: "#1a1720",
-                  color: "#efe1ff",
-                  cursor: "pointer",
-                }}
-              >
-                ⚠️ Too generic
-              </button>
+
+            {/* Feedback */}
+            <div style={{ display: "flex", gap: "8px" }}>
+              {(
+                [
+                  { key: "hit", label: "👍 This hit" },
+                  { key: "miss", label: "👎 This missed" },
+                  { key: "generic", label: "⚠️ Too generic" },
+                ] as const
+              ).map(({ key, label }) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => handleFeedback(key)}
+                  style={{
+                    border: "1px solid #E8E4DE",
+                    borderRadius: "8px",
+                    padding: "5px 10px",
+                    background: "transparent",
+                    color: "#6B6B6B",
+                    fontSize: "12px",
+                    cursor: "pointer",
+                    fontFamily: font,
+                  }}
+                >
+                  {label}
+                </button>
+              ))}
             </div>
-          </div>
+          </>
         ) : null}
 
+        {/* Session summary — pastel blocks */}
         {summary ? (
-          <div
-            style={{
-              marginTop: "18px",
-              display: "grid",
-              gap: "10px",
-              borderTop: "1px solid #2b3140",
-              paddingTop: "16px",
-            }}
-          >
-            <OutputCard title="🧠 Core Realization" value={summary.core_realization} />
-            <OutputCard title="🔁 Pattern" value={summary.pattern} />
-            <OutputCard title="🚧 Avoidance" value={summary.avoidance} />
-            <OutputCard title="⚡ Actions (max 3)" value={summary.actions.join(" | ")} />
-            <OutputCard title="👉 Next Step" value={summary.next_step} />
-          </div>
-        ) : null}
-      </section>
-    </main>
-  );
-}
+          <>
+            <p style={{ margin: 0, fontSize: "11px", color: "#9A9A9A", letterSpacing: "0.1em", textTransform: "uppercase" }}>
+              Session
+            </p>
 
-function OutputCard({ title, value }: { title: string; value: string }) {
-  return (
-    <article
-      style={{
-        background: "#0f1118",
-        border: "1px solid #2b3140",
-        borderRadius: "10px",
-        padding: "12px",
-      }}
-    >
-      <div
-        style={{
-          fontSize: "12px",
-          textTransform: "uppercase",
-          letterSpacing: "0.08em",
-          color: "#95a8c7",
-          marginBottom: "6px",
-        }}
-      >
-        {title}
+            {/* Purple — core realization */}
+            {summary.core_realization ? (
+              <div style={{ background: "#EDE9FE", borderRadius: "16px", padding: "20px 24px" }}>
+                <p style={{ margin: 0, fontSize: "16px", lineHeight: "1.75", color: "#2D2D2D" }}>
+                  {summary.core_realization}
+                </p>
+              </div>
+            ) : null}
+
+            {/* Green — pattern */}
+            {summary.pattern ? (
+              <div style={{ background: "#E6F4EA", borderRadius: "16px", padding: "16px 20px" }}>
+                <p style={{ margin: 0, fontSize: "14px", lineHeight: "1.6", color: "#2F6F4F" }}>
+                  {String(summary.pattern).toLowerCase()}
+                </p>
+              </div>
+            ) : null}
+
+            {/* Beige — avoidance + actions */}
+            {(summary.avoidance || summary.actions.length > 0) ? (
+              <div style={{ background: "#FBEEDC", borderRadius: "16px", padding: "16px 20px", display: "flex", flexDirection: "column", gap: "8px" }}>
+                {summary.avoidance ? (
+                  <p style={{ margin: 0, fontSize: "14px", lineHeight: "1.65", color: "#8A5A2B" }}>
+                    {summary.avoidance}
+                  </p>
+                ) : null}
+                {summary.actions.map((act, i) => (
+                  <p key={i} style={{ margin: 0, fontSize: "14px", lineHeight: "1.65", color: "#8A5A2B" }}>
+                    {act}
+                  </p>
+                ))}
+              </div>
+            ) : null}
+
+            {/* White — next step */}
+            {summary.next_step ? (
+              <div style={{ background: "#FFFFFF", borderRadius: "16px", padding: "20px 24px", boxShadow: "0 1px 4px rgba(0,0,0,0.06)" }}>
+                <p style={{ margin: 0, fontSize: "18px", fontWeight: 500, lineHeight: "1.6", color: "#1C1C1C" }}>
+                  {summary.next_step}
+                </p>
+              </div>
+            ) : null}
+          </>
+        ) : null}
+
       </div>
-      <div style={{ lineHeight: 1.5 }}>{value}</div>
-    </article>
+    </main>
   );
 }
