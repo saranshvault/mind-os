@@ -323,6 +323,7 @@ Continuity rules:
     if (error instanceof Anthropic.APIError) {
       return NextResponse.json({ error: error.message }, { status: error.status ?? 500 });
     }
-    return NextResponse.json({ error: "Invalid JSON body." }, { status: 400 });
+    const message = error instanceof Error ? error.message : "Unexpected error.";
+    return NextResponse.json({ error: message }, { status: 500 });
   }
 }
